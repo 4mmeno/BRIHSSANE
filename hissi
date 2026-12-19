@@ -1,0 +1,205 @@
+/* ==========================================================================
+   BIRTHDAY WEBSITE — script.js
+   You normally don't need to edit anything in this file.
+   (Texts, names, images and the song are edited in index.html)
+   ========================================================================== */
+(() => {
+  'use strict';
+
+  const $  = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  /* ---------------------------------------------------------------
+     1. SCENE NAVIGATION  (buttons with data-goto="next|prev|restart")
+     --------------------------------------------------------------- */
+  const scenes = $$('.scene');
+  const dotsBox = $('#dots');
+  const dotScenes = scenes.filter(s => s.hasAttribute('data-dot'));
+  let current = 0;
+
+  dotScenes.forEach(() => dotsBox.appendChild(Object.assign(document.createElement('span'), { className: 'dot' })));
+
+  function goTo(index) {
+    index = Math.max(0, Math.min(scenes.length - 1, index));
+    scenes[current].classList.remove('is-active');
+    current = index;
+    const scene = scenes[current];
+    scene.classList.add('is-active');
+    scene.scrollTop = 0;
+    scene.focus({ preventScroll: true });
+
+    // progress dots only on the card scenes
+    const dotIndex = dotScenes.indexOf(scene);
+    dotsBox.classList.toggle('is-visible', dotIndex !== -1);
+    $$('.dot', dotsBox).forEach((d, i) => d.classList.toggle('is-active', i === dotIndex));
+  }
+
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-goto]');
+    if (!btn) return;
+    const target = btn.dataset.goto;
+    if (target === 'next') goTo(current + 1);
+    else if (target === 'prev') goTo(current - 1);
+    else if (target === 'restart') { resetExperience(); goTo(0); }
+    else goTo(Number(target));
+  });
+
+  /* ---------------------------------------------------------------
+     2. ENVELOPE
+     --------------------------------------------------------------- */
+  const envelope = $('#envelope');
+  const envelopeScene = $('#envelope-scene');
+
+  envelope.addEventListener('click', () => {
+    envelope.classList.add('is-open');
+    envelope.disabled = true;
+    envelope.setAttribute('aria-label', 'Envelope opened');
+    envelopeScene.classList.add('is-opened');
+    setTimeout(() => burst(envelope, ['✦', '✧', '·']), 900);
+    setTimeout(() => $('.envelope-actions .btn').focus({ preventScroll: true }), 1900);
+  });
+
+  /* ---------------------------------------------------------------
+     3. OPENABLE CARDS (Birthday message / Things we wanna do)
+     --------------------------------------------------------------- */
+  function setReveal(toggle, open) {
+    const panel = document.getElementById(toggle.getAttribute('aria-controls'));
+    const card = toggle.closest('.card');
+    toggle.setAttribute('aria-expanded', String(open));
+    panel.classList.toggle('is-open', open);
+    panel.toggleAttribute('inert', !open);
+    card.classList.toggle('is-open', open);
+  }
+
+  $$('.reveal-toggle').forEach(toggle => {
+    toggle.addEventListener('click', () => {
+      const open = toggle.getAttribute('aria-expanded') !== 'true';
+      setReveal(toggle, open);
+      if (open) {
+        burst(toggle, toggle.dataset.confetti === 'notes' ? ['🎵', '🎶', '♪', '✦'] : null);
+        setTimeout(() => toggle.closest('.card').scrollIntoView({ behavior: 'smooth', block: 'start' }), 250);
+      }
+    });
+  });
+
+  /* "one more thing..." button */
+  const moreBtn = $('#more-btn');
+  const extraItem = $('#extra-item');
+  moreBtn.addEventListener('click', () => {
+    extraItem.hidden = false;
+    moreBtn.textContent = moreBtn.dataset.doneText;
+    moreBtn.disabled = true;
+    burst(moreBtn, ['🎵', '🎶', '♪', '✦']);
+    setTimeout(() => extraItem.scrollIntoView({ behavior: 'smooth', block: 'center' }), 150);
+  });
+
+  /* ---------------------------------------------------------------
+     4. PHOTO PLACEHOLDERS (shown when an image file is missing)
+     --------------------------------------------------------------- */
+  $$('.photo').forEach(frame => {
+    const img = $('img', frame);
+    const markEmpty = () => frame.classList.add('is-empty');
+    if (!img.getAttribute('src')) return markEmpty();
+    img.addEventListener('error', markEmpty);
+    if (img.complete && img.naturalWidth === 0) markEmpty();
+  });
+
+  /* ---------------------------------------------------------------
+     5. SONG PLAYER
+     --------------------------------------------------------------- */
+  const audio = $('#song');
+  const playBtn = $('#play-btn');
+  const playLabel = $('#play-label');
+  const vinyl = $('#vinyl');
+  const seek = $('#seek');
+  const timeNow = $('#time-now');
+  const timeTotal = $('#time-total');
+  const audioNote = $('#audio-note');
+
+  const fmt = (s) => {
+    if (!isFinite(s)) return '0:00';
+    const m = Math.floor(s / 60), r = Math.floor(s % 60);
+    return `${m}:${String(r).padStart(2, '0')}`;
+  };
+  const setPlaying = (playing) => {
+    playBtn.classList.toggle('is-playing', playing);
+    playBtn.setAttribute('aria-pressed', String(playing));
+    playLabel.textContent = playing ? playBtn.dataset.labelPause : playBtn.dataset.labelPlay;
+    vinyl.classList.toggle('is-spinning', playing);
+  };
+  const paintSeek = () => {
+    const pct = audio.duration ? (audio.currentTime / audio.duration) * 100 : 0;
+    seek.value = pct;
+    seek.style.setProperty('--p', pct + '%');
+    timeNow.textContent = fmt(audio.currentTime);
+  };
+
+  playBtn.addEventListener('click', () => {
+    if (audio.paused) audio.play().catch(() => { audioNote.hidden = false; });
+    else audio.pause();
+  });
+  audio.addEventListener('play',  () => setPlaying(true));
+  audio.addEventListener('pause', () => setPlaying(false));
+  audio.addEventListener('ended', () => { setPlaying(false); audio.currentTime = 0; paintSeek(); });
+  audio.addEventListener('timeupdate', paintSeek);
+  audio.addEventListener('loadedmetadata', () => { timeTotal.textContent = fmt(audio.duration); paintSeek(); });
+  audio.addEventListener('error', () => { audioNote.hidden = false; setPlaying(false); });
+  seek.addEventListener('input', () => {
+    if (audio.duration) audio.currentTime = (seek.value / 100) * audio.duration;
+    seek.style.setProperty('--p', seek.value + '%');
+  });
+
+  /* ---------------------------------------------------------------
+     6. SOFT CONFETTI / FLOATING GLYPHS
+     --------------------------------------------------------------- */
+  function burst(originEl, glyphs) {
+    if (reduceMotion) return;
+    const css = getComputedStyle(document.documentElement);
+    const colors = ['--gold', '--red', '--pink', '--navy'].map(v => css.getPropertyValue(v).trim());
+    const rect = originEl.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+
+    for (let i = 0; i < 24; i++) {
+      const el = document.createElement('span');
+      el.className = 'confetti';
+      if (glyphs) {
+        el.textContent = glyphs[Math.floor(Math.random() * glyphs.length)];
+        el.style.fontSize = (14 + Math.random() * 14) + 'px';
+        el.style.color = colors[Math.floor(Math.random() * colors.length)];
+      } else {
+        el.style.width = (6 + Math.random() * 5) + 'px';
+        el.style.height = (10 + Math.random() * 7) + 'px';
+        el.style.borderRadius = '2px';
+        el.style.background = colors[Math.floor(Math.random() * colors.length)];
+      }
+      document.body.appendChild(el);
+
+      const dx = (Math.random() - .5) * 280;
+      const up = 70 + Math.random() * 150;
+      const fall = 320 + Math.random() * 160;
+      const rot = (Math.random() - .5) * 720;
+      const anim = el.animate([
+        { transform: `translate(${x}px, ${y}px) rotate(0deg)`, opacity: 1 },
+        { transform: `translate(${x + dx}px, ${y - up}px) rotate(${rot / 2}deg)`, opacity: 1, offset: .35 },
+        { transform: `translate(${x + dx * 1.2}px, ${y - up + fall}px) rotate(${rot}deg)`, opacity: 0 }
+      ], { duration: 1700 + Math.random() * 900, easing: 'cubic-bezier(.2,.7,.3,1)', delay: Math.random() * 150 });
+      anim.onfinish = () => el.remove();
+    }
+  }
+
+  /* ---------------------------------------------------------------
+     7. RESET (when pressing "Replay")
+     --------------------------------------------------------------- */
+  function resetExperience() {
+    audio.pause();
+    envelope.classList.remove('is-open');
+    envelope.disabled = false;
+    envelope.setAttribute('aria-label', 'Tap to open the envelope');
+    envelopeScene.classList.remove('is-opened');
+    $$('.reveal-toggle').forEach(t => setReveal(t, false));
+  }
+
+  goTo(0);
+})();
